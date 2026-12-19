@@ -67,6 +67,8 @@ if (-not [string]::IsNullOrWhiteSpace($legacyNpmRunnerPath) -and
 $installedFiles = @(
     (Join-Path $installRoot 'codex-deepseek.ps1'),
     (Join-Path $installRoot 'codex-deepseek-exec.ps1'),
+    (Join-Path $installRoot 'WorkerEvidence.ps1'),
+    (Join-Path $installRoot 'WorkerReview.ps1'),
     (Join-Path $installRoot 'Set-DeepSeekKey.ps1'),
     (Join-Path $installRoot 'Uninstall-DeepSeekWorker.ps1'),
     (Join-Path $installRoot 'models.json'),

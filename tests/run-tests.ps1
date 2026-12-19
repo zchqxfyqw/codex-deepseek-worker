@@ -192,6 +192,13 @@ if ($env:DSW_FAKE_EVENTS_KIND -eq 'malformed') {
     Write-Output 'not-json'
     exit 0
 }
+if ($env:DSW_FAKE_EVENTS_KIND -eq 'long') {
+    $long = 'a' * 500 + 'proof-tail'
+    @{type='item.completed'; item=@{type='command_execution'; command=$long; exit_code=0; status='completed'; aggregated_output='OK'}} | ConvertTo-Json -Depth 4 -Compress
+    Write-Output '{"type":"turn.completed","usage":{"input_tokens":37,"cached_input_tokens":10,"output_tokens":6,"reasoning_output_tokens":4}}'
+    Write-Output '{"type":"turn.completed","usage":{"input_tokens":13,"cached_input_tokens":0,"output_tokens":2,"reasoning_output_tokens":0}}'
+    exit 0
+}
 $commandCount = 1
 if (-not [string]::IsNullOrWhiteSpace($env:DSW_FAKE_COMMAND_COUNT)) {
     $commandCount = [int]$env:DSW_FAKE_COMMAND_COUNT
@@ -265,7 +272,7 @@ Invoke-Check -Name 'Skill openai.yaml' -Check {
 Invoke-Check -Name 'Release manifest contract' -Check {
     $manifest = Get-Content -LiteralPath (Join-Path $repoRoot 'release-manifest.json') -Raw | ConvertFrom-Json
     if ($manifest.product -ne 'codex-deepseek-worker') { throw 'Unexpected release product id.' }
-    if ($manifest.product_version -ne '0.3.2-local') { throw 'Unexpected release version.' }
+    if ($manifest.product_version -ne '0.4.0') { throw 'Unexpected release version.' }
     if ([int]$manifest.runner_contract_version -ne 4) {
         throw 'Release runner contract is not pinned to v4.'
     }
@@ -665,7 +672,7 @@ Invoke-Check -Name 'README requirements' -Check {
         }
     }
     if ($readme -notmatch '0\.147\.0') { throw 'README does not mention Codex CLI 0.147.0.' }
-    if ($readme -notmatch '2026-08-11') { throw 'README does not mention the verification date.' }
+    if ($readme -notmatch '2026-12-19') { throw 'README does not mention the verification date.' }
 }
 
 Invoke-Check -Name 'Config template placeholder' -Check {
@@ -676,15 +683,15 @@ Invoke-Check -Name 'Config template placeholder' -Check {
     if ($configText -notmatch '(?m)^model\s*=\s*"deepseek-flash"') {
         throw 'Profile template does not pin deepseek-flash.'
     }
-    if ($configText -notmatch '(?m)^model_reasoning_effort\s*=\s*"max"') {
-        throw 'Profile template must default to max reasoning.'
+    if ($configText -notmatch '(?m)^model_reasoning_effort\s*=\s*"high"') {
+        throw 'Profile template must default to high reasoning.'
     }
     $catalog = Get-Content -LiteralPath (Join-Path $repoRoot 'config\deepseek-v4-flash.models.json.example') -Raw | ConvertFrom-Json
     $model = $catalog.models[0]
-    if ($model.slug -ne 'deepseek-flash' -or $model.default_reasoning_level -ne 'max' -or
+    if ($model.slug -ne 'deepseek-flash' -or $model.default_reasoning_level -ne 'high' -or
         (@($model.supported_reasoning_levels.effort) -join ',') -ne 'low,high,max' -or
         (@($model.input_modalities) -join ',') -ne 'text,image') {
-        throw 'Model catalog must declare Flash, max reasoning and text/image input consistently.'
+        throw 'Model catalog must declare Flash, high reasoning and text/image input consistently.'
     }
     if ($configText -notmatch '(?ms)^\[windows\]\s*\r?\nsandbox\s*=\s*"elevated"') {
         throw 'Profile template does not use the Windows elevated sandbox required for workspace writes.'
@@ -727,7 +734,7 @@ Invoke-Check -Name 'Runner doctor is strict and installed-layout based' -Check {
         if ($invalidPowerShell.install_ok -or $invalidPowerShell.powershell7_ok) {
             throw 'Doctor silently ignored an invalid explicit PowerShell 7 override.'
         }
-        Remove-Item Env:CODEX_DEEPSEEK_PWSH_PATH -ErrorAction SilentlyContinue
+        [Environment]::SetEnvironmentVariable('CODEX_DEEPSEEK_PWSH_PATH', $previous['CODEX_DEEPSEEK_PWSH_PATH'], 'Process')
 
         Add-Content -LiteralPath (Join-Path $env:CODEX_DEEPSEEK_WORKER_ROOT 'codex-deepseek.ps1') -Value '# tamper'
         $tampered = & $runner -Doctor | ConvertFrom-Json
@@ -776,6 +783,11 @@ Invoke-Check -Name 'Runner dry-run' -Check {
 }
 
 Invoke-Check -Name 'Runner rejects mode and sandbox mismatches' -Check {
+    foreach ($invalid in @(@{ReasoningEffort='medium'}, @{BlindReview=$true;Sandbox='workspace-write'}, @{Lightweight=$true;Sandbox='workspace-write'}, @{Lightweight=$true;BlindReview=$true})) {
+        $rejected = $false
+        try { & (Join-Path $repoRoot 'scripts\codex-deepseek-exec.ps1') -Workdir $repoRoot -Prompt 'x' @invalid -DryRun *> $null } catch { $rejected = $true }
+        if (!$rejected) { throw "Invalid option combination accepted: $($invalid.Keys)" }
+    }
     $auditRejected = $false
     try {
         & (Join-Path $repoRoot 'scripts\codex-deepseek-exec.ps1') -Workdir $repoRoot -Prompt 'x' -Mode audit -Sandbox workspace-write -DryRun *> $null
@@ -910,7 +922,7 @@ Invoke-Check -Name 'Runner treats model output as a non-authoritative summary' -
         $env:DSW_FAKE_DESCENDANT_PID = $descendantPidPath
         $env:DSW_FAKE_DESCENDANT_LATE_FILE = $descendantLatePath
         $pathBefore = $env:PATH
-        $freeFormOutput = & $runner -Workdir $workdir -Prompt 'fake free-form summary' -Mode implement -Sandbox workspace-write -ResultFile $resultPath 2>$null
+        $freeFormOutput = & $runner -Workdir $workdir -Prompt 'fake free-form summary' -AcceptanceCommand 'fake-check-21' -ReasoningEffort max -Mode implement -Sandbox workspace-write -ResultFile $resultPath 2>$null
         $freeFormExit = $LASTEXITCODE
         $freeForm = $freeFormOutput | Select-Object -Last 1 | ConvertFrom-Json
         if ($freeFormExit -ne 0 -or $freeForm.runner_state -ne 'completed' -or -not $freeForm.summary_present) {
@@ -933,6 +945,14 @@ Invoke-Check -Name 'Runner treats model output as a non-authoritative summary' -
         Remove-Item Env:DSW_FAKE_DESCENDANT_PID -ErrorAction SilentlyContinue
         Remove-Item Env:DSW_FAKE_DESCENDANT_LATE_FILE -ErrorAction SilentlyContinue
         $runtimeCapture = Get-Content -LiteralPath $runtimeCapturePath -Raw | ConvertFrom-Json
+        $argsAfterExec = @($runtimeCapture.arguments | Select-Object -Skip ([Array]::IndexOf($runtimeCapture.arguments, 'exec') + 1))
+        if ($argsAfterExec -ccontains '-c' -or $argsAfterExec -contains '--config' -or
+            $runtimeCapture.arguments -notcontains 'sandbox_workspace_write.network_access=false' -or
+            $runtimeCapture.arguments -notcontains 'features.multi_agent_v2=false') {
+            throw 'CLI 0.147.0 must receive every config override before exec, including network and agent controls.'
+        }
+        if (-not $commandEvidence.list_truncated -or $commandEvidence.acceptance[0].sequence -ne 21 -or
+            $freeForm.acceptance_evidence_missing) { throw 'Early acceptance command lost outside the tail.' }
         $modelArgIndex = [Array]::IndexOf([string[]]$runtimeCapture.arguments, '--model')
         if ($modelArgIndex -lt 0 -or $runtimeCapture.arguments[$modelArgIndex + 1] -ne 'deepseek-flash' -or
             $runtimeCapture.arguments -notcontains 'model_reasoning_effort="max"') {
@@ -968,6 +988,35 @@ Invoke-Check -Name 'Runner treats model output as a non-authoritative summary' -
         Remove-Item Env:DSW_FAKE_DESCENDANT_PID -ErrorAction SilentlyContinue
         Remove-Item Env:DSW_FAKE_DESCENDANT_LATE_FILE -ErrorAction SilentlyContinue
         Remove-Item Env:DSW_FAKE_COMMAND_COUNT -ErrorAction SilentlyContinue
+
+        $env:DSW_FAKE_EVENTS_KIND = 'long'
+        $small = & $runner -Workdir $workdir -Mode audit -Lightweight -Prompt 'check' -AcceptanceCommand 'proof-tail' | ConvertFrom-Json
+        $ev = Get-Content $small.command_evidence_path -Raw | ConvertFrom-Json
+        $actualArgs = (Get-Content $runtimeCapturePath -Raw | ConvertFrom-Json).arguments
+        if ($small.reasoning_effort -ne 'low' -or $actualArgs -notcontains 'model_reasoning_effort="low"' -or
+            $small.usage.input_tokens -ne 50 -or $small.usage.uncached_input_tokens -ne 40 -or
+            $small.usage.turns -ne 2 -or $small.command_output_chars -ne 2) { throw 'Lightweight routing or usage accounting mismatch.' }
+        if (!$small.commands_truncated -or $ev.list_truncated -or !$ev.text_truncated -or
+            $ev.commands[0].command.Length -ne 500 -or $ev.commands[0].original_length -ne 510 -or
+            !$ev.commands[0].text_truncated -or $ev.commands[0].sha256 -notmatch '^[a-f0-9]{64}$' -or
+            $ev.acceptance[0].sha256 -ne $ev.commands[0].sha256 -or $small.acceptance_evidence_missing) {
+            throw 'Single-command clipping or matching against full text failed.'
+        }
+        $review = Join-Path $env:CODEX_DEEPSEEK_WORKER_ROOT 'WorkerReview.ps1'
+        & $review -RunId $small.run_id -Decision passed -Evidence 'independent fixture check' -ReworkCount 0 -MainAgentInterventions 1 | Out-Null
+        $record = Get-Content (Join-Path $small.artifact_path 'acceptance.json') -Raw | ConvertFrom-Json
+        if ($record.decision -ne 'passed' -or $record.main_agent_interventions -ne 1) { throw 'Acceptance record missing.' }
+        $report = & $review -Report | ConvertFrom-Json
+        if ($report.passed -ne 1 -or $report.total -lt 2 -or $report.input_tokens -lt 170) { throw 'Cost report mismatch.' }
+        $blind = & $runner -Workdir $workdir -Mode audit -Prompt 'Original requirement' -BlindReview -AcceptanceCommand 'not-observed' | ConvertFrom-Json
+        if (!$blind.acceptance_evidence_missing -or $blind.runner_state -ne 'completed' -or
+            $blind.reasoning_effort -ne 'high' -or (Get-Content $promptCapturePath -Raw) -notmatch 'Independent review') {
+            throw 'Blind review or missing acceptance evidence mishandled.'
+        }
+        $rejected = $false
+        try { & $review -RunId $blind.run_id -Decision passed -Evidence 'missing proof' | Out-Null } catch { $rejected = $true }
+        if (!$rejected) { throw 'Passed a task without requested command evidence.' }
+        Remove-Item Env:DSW_FAKE_EVENTS_KIND -ErrorAction SilentlyContinue
 
         foreach ($summaryKind in @('markdown', 'fenced', 'invalid', 'missing')) {
             $caseResultPath = Join-Path $tempBase "$summaryKind-result.json"
@@ -1104,8 +1153,8 @@ Invoke-Check -Name 'Runner uses pinned shared-home profile' -Check {
         throw 'Runner is missing the bounded quota-first finalization or partial-change contract.'
     }
     if ($launcherText -notmatch "'--profile',\s*'deepseek-worker'" -or
-        $launcherText -notmatch 'mcp_servers\.node_repl\.enabled=false' -or
-        $launcherText -notmatch 'mcp_servers\.openaiDeveloperDocs\.enabled=false' -or
+        $launcherText -notmatch 'features.multi_agent_v2=false' -or
+        $launcherText -notmatch 'enabled=false' -or
         $launcherText -notmatch '\$configCandidates' -or
         $launcherText -notmatch '\$mcpNames') {
         throw 'Launcher does not pin the profile and MCP disable boundary.'

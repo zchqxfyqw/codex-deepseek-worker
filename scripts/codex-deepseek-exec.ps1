@@ -15,6 +15,16 @@ param(
     [string]$Mode,
     [ValidateRange(1, 86400)]
     [int]$TimeoutSeconds = 2700,
+    [ValidateSet('low', 'high', 'max')]
+    [string]$ReasoningEffort,
+    [switch]$Lightweight,
+    [switch]$BlindReview,
+    [ValidateCount(1, 12)]
+    [ValidateLength(1, 256)]
+    [ValidateScript({ -not [string]::IsNullOrWhiteSpace($_) })]
+    [string[]]$AcceptanceCommand,
+    [ValidatePattern('^[a-zA-Z][a-zA-Z0-9_-]{0,39}$')]
+    [string]$TaskType,
     [string]$RunRoot,
     [string]$CorrelationId,
     [switch]$DryRun,
@@ -483,87 +493,7 @@ function Get-FileFingerprints {
     return $result
 }
 
-function Read-SharedUtf8Lines {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [int]$Attempts = 25,
-        [int]$DelayMilliseconds = 200
-    )
-
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
-    $lastError = $null
-    for ($attempt = 0; $attempt -lt $Attempts; $attempt++) {
-        try {
-            $stream = [System.IO.FileStream]::new(
-                $Path,
-                [System.IO.FileMode]::Open,
-                [System.IO.FileAccess]::Read,
-                [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)
-            try {
-                $reader = [System.IO.StreamReader]::new($stream, [System.Text.UTF8Encoding]::new($false), $true)
-                try { $text = $reader.ReadToEnd() }
-                finally { $reader.Dispose() }
-            }
-            finally { $stream.Dispose() }
-            if ([string]::IsNullOrEmpty($text)) { return @() }
-            return @($text -split '\r?\n')
-        }
-        catch [System.IO.IOException] {
-            $lastError = $_.Exception
-            if ($attempt + 1 -lt $Attempts) { Start-Sleep -Milliseconds $DelayMilliseconds }
-        }
-    }
-    throw "Could not read event stream after a bounded retry: $($lastError.Message)"
-}
-
-function Get-EventEvidence {
-    param([Parameter(Mandatory = $true)][string]$EventsPath)
-
-    $commands = @()
-    $probeCommands = @()
-    $usage = $null
-    $parseErrors = 0
-    foreach ($line in @(Read-SharedUtf8Lines -Path $EventsPath)) {
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        try {
-            $event = $line | ConvertFrom-Json
-            if ($event.type -eq 'item.completed' -and $null -ne $event.item -and $event.item.type -eq 'command_execution') {
-                $commandText = $event.item.command
-                if ($commandText -is [System.Array]) { $commandText = $commandText -join ' ' }
-                $commands += [ordered]@{
-                    sequence = $commands.Count + 1
-                    command = [string]$commandText
-                    exit_code = if ($null -ne $event.item.exit_code) { [int]$event.item.exit_code } else { $null }
-                    status = [string]$event.item.status
-                }
-                $probeCommands += [ordered]@{
-                    command = [string]$commandText
-                    output = [string]$event.item.aggregated_output
-                    exit_code = if ($null -ne $event.item.exit_code) { [int]$event.item.exit_code } else { $null }
-                }
-            }
-            if ($event.type -eq 'turn.completed' -and $null -ne $event.usage) {
-                $usage = [ordered]@{
-                    input_tokens = [long]$event.usage.input_tokens
-                    cached_input_tokens = [long]$event.usage.cached_input_tokens
-                    uncached_input_tokens = [long]$event.usage.input_tokens - [long]$event.usage.cached_input_tokens
-                    output_tokens = [long]$event.usage.output_tokens
-                    reasoning_output_tokens = [long]$event.usage.reasoning_output_tokens
-                }
-            }
-        }
-        catch {
-            $parseErrors++
-            continue
-        }
-    }
-    return [pscustomobject]@{
-        Commands = @($commands)
-        Usage = $usage
-        ProbeCommands = @($probeCommands)
-        ParseErrors = $parseErrors
-    }
-}
+. (Join-Path $PSScriptRoot 'WorkerEvidence.ps1')
 
 function Stop-ProcessTree {
     param(
@@ -930,6 +860,12 @@ $Prompt = $Prompt.Trim()
 if ([string]::IsNullOrWhiteSpace($Mode)) {
     $Mode = if ($Sandbox -eq 'read-only') { 'audit' } else { 'implement' }
 }
+if (($Lightweight -or $BlindReview) -and ($Mode -ne 'audit' -or ($Lightweight -and $BlindReview))) {
+    throw 'Lightweight and BlindReview are separate read-only audit templates.'
+}
+if (!$ReasoningEffort) { $ReasoningEffort = if ($Lightweight) { 'low' } else { 'high' } }
+$ReasoningEffort = $ReasoningEffort.ToLowerInvariant()
+if (!$TaskType) { $TaskType = if ($BlindReview) { 'blind-review' } else { $Mode } }
 if ($Mode -eq 'audit' -and $Sandbox -ne 'read-only') {
     throw 'Mode audit requires Sandbox read-only.'
 }
@@ -1002,6 +938,10 @@ if ($DryRun) {
         coordination_mode = $coordinationMode
         sandbox = $Sandbox
         mode = $Mode
+        task_type = $TaskType
+        reasoning_effort = $ReasoningEffort
+        lightweight = [bool]$Lightweight
+        blind_review = [bool]$BlindReview
         network = [bool]$AllowNetwork
         timeout_seconds = $TimeoutSeconds
         powershell7_path = $powerShell7.Path
@@ -1060,6 +1000,12 @@ $status = [ordered]@{
     git_root = $gitRoot
     artifact_path = $runDir
     mode = $Mode
+    task_type = $TaskType
+    reasoning_effort = $ReasoningEffort
+    lightweight = [bool]$Lightweight
+    blind_review = [bool]$BlindReview
+    prompt_chars = $Prompt.Length
+    acceptance_required = @($AcceptanceCommand | Where-Object { $_ }).Count
     git_index_changed = $false
     branch = $before.Branch
     branch_after = $null
@@ -1161,6 +1107,12 @@ try {
         'implement' { 'Mode: implement. Complete the bounded change and its relevant verification within the granted sandbox.' }
         'quota-first' { 'Mode: quota-first. Own discovery, implementation, relevant tests, and self-review within scope so the orchestrating Codex can rely on the compact evidence bundle instead of repeating routine work.' }
     }
+    if ($Lightweight) {
+        $modeInstruction += ' Use the supplied excerpt first. If needed, batch a targeted read and return a short answer. Avoid broad scans.'
+    }
+    if ($BlindReview) {
+        $modeInstruction += ' Independent review: derive requirements, counterexamples, evidence and remaining uncertainties before comparison. Do not seek other reviews or prior conclusions.'
+    }
     $runtimeInstruction = 'Windows runtime: use PowerShell 7 semantics. For non-ASCII text, prefer apply_patch or an explicit UTF-8 writer; never use Windows PowerShell 5.1 text pipelines or heredoc-style workarounds.'
     $gitInstruction = 'Git boundary: use Git only for read-only inspection. Do not stage, commit, push, reset, checkout, switch, stash, clean, merge, rebase, or otherwise change the Git index, HEAD, refs, or shared metadata. Leave edits unstaged for the orchestrating Codex. Do not hide a failing exit code behind a pipeline or trailing output.'
     $timeInstruction = if ($Mode -eq 'quota-first') {
@@ -1176,13 +1128,13 @@ try {
     Write-Utf8Text -Path $promptStdinPath -Text $Prompt
 
     $arguments = @('exec', '-C', $resolvedWorkdir, '--sandbox', $Sandbox, '--color', 'never', '--json')
-    $networkAccess = if ($AllowNetwork) { 'true' } else { 'false' }
-    $arguments += @('-c', "sandbox_workspace_write.network_access=$networkAccess")
     if ($SkipGitRepoCheck) { $arguments += '--skip-git-repo-check' }
     if ($Ephemeral) { $arguments += '--ephemeral' }
     $arguments += @('--output-last-message', $summaryPath, '-')
 
-    Write-Utf8Text -Path $argumentJsonPath -Text ($arguments | ConvertTo-Json -Compress)
+    Write-Utf8Text -Path $argumentJsonPath -Text (@{
+        arguments = $arguments; effort = $ReasoningEffort; network = [bool]$AllowNetwork
+    } | ConvertTo-Json -Compress)
 $childCommand = @'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -1194,11 +1146,11 @@ while (-not (Test-Path -LiteralPath $jobReady -PathType Leaf)) {
 }
 $parsedArgs = Get-Content -LiteralPath $env:CODEX_DEEPSEEK_CHILD_ARGS -Raw | ConvertFrom-Json
 $childArgs = New-Object System.Collections.Generic.List[string]
-foreach ($value in $parsedArgs) {
+foreach ($value in $parsedArgs.arguments) {
     $childArgs.Add([string]$value)
 }
 $argumentArray = [string[]]$childArgs.ToArray()
-& $env:CODEX_DEEPSEEK_CHILD_LAUNCHER @argumentArray
+& $env:CODEX_DEEPSEEK_CHILD_LAUNCHER -ReasoningEffort $parsedArgs.effort -NetworkAccess:$parsedArgs.network @argumentArray
 exit $LASTEXITCODE
 '@
     $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childCommand))
@@ -1232,7 +1184,9 @@ exit $LASTEXITCODE
     $status.process_start_ticks = $childStartTicks
     Write-JsonAtomic -Path $statusPath -Value $status
 
-    $completed = $child.WaitForExit($TimeoutSeconds * 1000)
+    $status.first_item_observed_ms = Wait-WorkerFirstItem -Child $child -EventsPath $eventsPath -StartUtc $startedAtUtc -TimeoutSeconds $TimeoutSeconds
+    $remaining = [Math]::Max(0, [int]($TimeoutSeconds * 1000 - ([DateTime]::UtcNow - $startedAtUtc).TotalMilliseconds))
+    $completed = $child.WaitForExit($remaining)
     if (-not $completed) {
         Stop-WorkerExecution -Job $workerJob -Child $child -StartTicks $childStartTicks -ExitCode 124
         $child.WaitForExit(10000) | Out-Null
@@ -1407,6 +1361,7 @@ catch {
     $caughtError = if ([string]::IsNullOrWhiteSpace($caughtError)) { $diffMessage } else { "$caughtError; $diffMessage" }
 }
 
+$eventEvidence = $null
 $commands = @()
 $usage = $null
 $probeCommands = @()
@@ -1416,7 +1371,7 @@ try {
         $evidenceComplete = $false
         $warnings.Add('Codex event stream is missing or empty.')
     }
-    $eventEvidence = Get-EventEvidence -EventsPath $eventsPath
+    $eventEvidence = Get-EventEvidence -EventsPath $eventsPath -ProbeToken $workspaceProbeToken
     $commands = @($eventEvidence.Commands)
     $usage = $eventEvidence.Usage
     $probeCommands = @($eventEvidence.ProbeCommands)
@@ -1433,30 +1388,16 @@ catch {
 $commandSucceeded = @($commands | Where-Object { $_.exit_code -eq 0 }).Count
 $commandFailed = @($commands | Where-Object { $null -ne $_.exit_code -and $_.exit_code -ne 0 }).Count
 
-$boundedCommands = @(
-    @($commands | Where-Object { $_.exit_code -eq 0 } | Select-Object -Last 50) +
-    @($commands | Where-Object { $null -ne $_.exit_code -and $_.exit_code -ne 0 } | Select-Object -Last 20) |
-        Sort-Object sequence |
-        ForEach-Object {
-            $commandText = [string]$_.command
-            if ($commandText.Length -gt 500) { $commandText = $commandText.Substring(0, 497) + '...' }
-            [ordered]@{
-                sequence = $_.sequence
-                command = $commandText
-                exit_code = $_.exit_code
-                status = $_.status
-            }
-        }
-)
-$commandsTruncated = [bool]($commands.Count -gt $boundedCommands.Count)
+$bundle = New-CommandEvidence -Commands $commands -Required $AcceptanceCommand
+$commandsTruncated = $bundle.truncated
+$status.acceptance_evidence_missing = $bundle.acceptance_evidence_missing
+$status.command_list_truncated = $bundle.list_truncated
+$status.command_text_truncated = $bundle.text_truncated
+$status.command_output_chars = $eventEvidence.OutputChars
+$status.tool_items = $eventEvidence.ToolItems
+if ($status.acceptance_evidence_missing) { $warnings.Add('At least one requested acceptance command lacks successful evidence.') }
 try {
-    Write-JsonAtomic -Path $commandsPath -Value ([ordered]@{
-        total = $commands.Count
-        succeeded = $commandSucceeded
-        failed = $commandFailed
-        truncated = $commandsTruncated
-        commands = @($boundedCommands)
-    })
+    Write-JsonAtomic -Path $commandsPath -Value $bundle
 }
 catch {
     $evidenceComplete = $false

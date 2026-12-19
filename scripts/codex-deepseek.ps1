@@ -2,6 +2,10 @@
 
 [CmdletBinding(PositionalBinding = $false)]
 param(
+    [ValidateSet('low', 'high', 'max')]
+    [string]$ReasoningEffort = 'high',
+    [switch]$NetworkAccess,
+
     [Parameter(ValueFromPipeline = $true)]
     [AllowEmptyString()]
     [string]$StdinText,
@@ -107,14 +111,10 @@ end {
 
     for ($index = 0; $index -lt $CodexArguments.Count; $index++) {
         $argument = $CodexArguments[$index]
-        if ($argument -in @('--profile', '-p', '--model', '-m', '--ask-for-approval', '-a', '--enable', '--disable')) {
-            throw "Caller override is not allowed for the pinned DeepSeek Worker launcher: $argument"
-        }
-        if ($argument -in @('-c', '--config') -and $index + 1 -lt $CodexArguments.Count) {
-            $configOverride = $CodexArguments[$index + 1].Trim('"')
-            if ($configOverride -match '^(model|model_provider|approval_policy|web_search|shell_environment_policy\.|features\.|mcp_servers\.)') {
-                throw "Caller config override is not allowed for the pinned DeepSeek Worker launcher: $configOverride"
-            }
+        # Keep -c on one side of exec. A subcommand override replaces the entire
+        # top-level list on CLI 0.147.0, including MCP and provider settings.
+        if ($argument -cmatch '^(?:--(?:profile|model|ask-for-approval|enable|disable|config)(?:=|$)|-[cpma])') {
+            throw "Caller override is not allowed for the pinned DeepSeek Worker launcher."
         }
     }
     if (-not (Test-Path -LiteralPath $keyFile -PathType Leaf)) {
@@ -138,7 +138,8 @@ end {
     )
     $execFixedArguments = @(
         '--model', 'deepseek-flash',
-        '-c', 'model_reasoning_effort="max"',
+        '-c', ('model_reasoning_effort="' + $ReasoningEffort.ToLowerInvariant() + '"'),
+        '-c', ('sandbox_workspace_write.network_access=' + $NetworkAccess.IsPresent.ToString().ToLowerInvariant()),
         '-c', 'model_provider="deepseek-worker-secure"',
         '-c', 'model_providers.deepseek-worker-secure.name="deepseek"',
         '-c', 'model_providers.deepseek-worker-secure.base_url="https://api.deepseek.com/"',
@@ -164,9 +165,8 @@ end {
         '-c', 'features.recommended_plugins=false',
         '-c', 'features.memories=false',
         '-c', 'features.multi_agent=false',
-        '-c', 'features.hooks=false',
-        '-c', 'mcp_servers.node_repl.enabled=false',
-        '-c', 'mcp_servers.openaiDeveloperDocs.enabled=false'
+        '-c', 'features.multi_agent_v2=false',
+        '-c', 'features.hooks=false'
     )
 
     # A shared CODEX_HOME avoids competing Windows sandbox account state. Disable
@@ -204,7 +204,10 @@ end {
     }
     foreach ($name in $mcpNames) {
         $escapedName = $name.Replace('\', '\\').Replace('"', '\"')
-        $execFixedArguments += @('-c', ('mcp_servers."' + $escapedName + '".enabled=false'))
+        # Do not synthesize absent server tables: a table with no transport
+        # is invalid. Plain TOML keys also work with the npm .cmd shim.
+        $key = if ($name -cmatch '^[A-Za-z0-9_-]+$') { $name } else { '"' + $escapedName + '"' }
+        $execFixedArguments += @('-c', ('mcp_servers.' + $key + '.enabled=false'))
     }
     # Keep all critical overrides in the top-level CLI layer. This is the same
     # precedence level used by the working local launcher and it is evaluated

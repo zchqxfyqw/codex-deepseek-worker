@@ -23,7 +23,7 @@ The worker intentionally shares `CODEX_HOME` with the main Codex installation so
 - memories
 - multi-agent mode
 
-The launcher also disables the tested Desktop MCP server names and enumerates conventional `[mcp_servers.<name>]` sections from user and project config, adding `enabled=false` at CLI priority for each. This prevents ordinary configured MCPs, plugins, memories, hooks, and the main permission profile from being active in the worker. Project-local instructions and policies remain a workspace concern. This is a practical execution boundary, not a cryptographic defense against deliberately unusual or future configuration sources.
+The launcher enumerates conventional `[mcp_servers.<name>]` sections from user and project config, adding `enabled=false` at CLI priority for each. This prevents ordinary configured MCPs, plugins, memories, hooks, and the main permission profile from being active in the worker. Project-local instructions and policies remain a workspace concern. This is a practical execution boundary, not a cryptographic defense against deliberately unusual or future configuration sources.
 
 ## What the Main Agent Retains
 

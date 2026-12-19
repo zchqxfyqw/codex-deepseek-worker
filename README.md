@@ -14,17 +14,9 @@ Codex DeepSeek Worker is a Windows PowerShell wrapper that lets a main Codex CLI
 $deepseek-worker 使用 quota-first 完整完成这个有边界的任务：自行检索、实现、测试、纠错和自审；主 Codex 只验收紧凑证据。范围：……；验收：……。
 ```
 
-### v0.3.1-rc1 候选版更新摘要
+### v0.4.0
 
-- Skill 现在固定调用安装目录中的当前 Runner，不再从 `PATH` 或旧 `%APPDATA%\npm` 入口解析。
-- `-Force` 升级只会识别并备份本项目旧 Runner，再把它替换成转发到当前 Runner 的兼容入口；不认识的用户脚本保持原样。
-- 保留 `$deepseek-worker` 与 `audit`、`implement`、`quota-first` 的原有用法，删去模型端结构化 JSON 契约。
-- 运行结果只由 Runner 可观测事实判定；`summary.txt` 可以是普通文本或 Markdown，不参与成功/失败判定。
-- `-ResultFile` 对成功、失败和超时都写入 Runner 生成的终态信封，主 Codex 不再依赖模型自报的 `worker_claim` 或 `publishable`。
-- Worker 触碰运行前脏文件时记录重叠警告，交由主 Codex 针对性复核，不再仅因此强制失败。
-- 保留 PowerShell 7、Job Object、硬超时、进程树清理、Git HEAD/index 门禁、同工作树协调、Key 隔离和默认禁网。
-
-完整中文说明见 [README.zh-CN.md](README.zh-CN.md)，全部版本记录见 [CHANGELOG.md](CHANGELOG.md)。当前固定安装包请使用 [v0.3.1-rc1 Release](../../releases/tag/v0.3.1-rc1) 中的 ZIP 与 `SHA256SUMS.txt`。
+默认推理强度调整为 `high`。小型只读任务可以使用 `-Lightweight`，独立复核可以使用 `-BlindReview`。主控可以单独记录验收结果，按任务类型和推理强度汇总用量。参见[中文说明](README.zh-CN.md)、[验证记录](docs/verification.md)和[更新日志](CHANGELOG.md)。
 
 ## Problem
 
@@ -60,7 +52,7 @@ $CODEX_HOME\deepseek-worker.config.toml transparent reference profile (does not 
 ## Trust Boundary
 
 - The worker session defaults to `read-only`, no network, and `--ephemeral`. `implement` tasks opt into `workspace-write`; network stays off unless the caller explicitly passes `-AllowNetwork`.
-- The worker shares `CODEX_HOME` so Codex reuses one Windows sandbox state, but runs through a dedicated `deepseek-worker` profile. The launcher strips thread and permission environment hooks; pins the provider, model, approvals, and disabled features at CLI priority; disables the Desktop-bundled MCP names; and discovers conventional `[mcp_servers.<name>]` declarations in user/project config so those servers are disabled for the child invocation.
+- The worker shares `CODEX_HOME` so Codex reuses one Windows sandbox state, but runs through a dedicated `deepseek-worker` profile. The launcher strips thread and permission environment hooks; pins the provider, model, approvals, and disabled features at CLI priority; and discovers conventional `[mcp_servers.<name>]` declarations in user/project config so those servers are disabled for the child invocation.
 - The runner records Git before/after state and attributes newly changed files separately from files that were already dirty. Touching a pre-existing dirty file is a review warning, not by itself a failed run.
 - Production writes, deployments, database or schema migrations, credentials, destructive operations, and material security decisions remain under the main Codex agent's direct authorization and review.
 - Process exit, timeout, cleanup, and Git hard boundaries determine `runner_state`. Command evidence is a Runner fact used by the main Codex for task acceptance, but an intermediate failed command does not alone rewrite a successful process state. `summary.txt` is a non-authoritative model summary and may use plain text or Markdown.
@@ -69,15 +61,7 @@ $CODEX_HOME\deepseek-worker.config.toml transparent reference profile (does not 
 
 ## Verified Compatibility
 
-This repository is a community integration verified on:
-
-- 2026-08-11
-- Codex CLI `0.147.0`
-- DeepSeek V4 Flash (`deepseek-v4-flash`) through the DeepSeek Responses-compatible endpoint
-
-Local update on 2026-09-18: configure `deepseek-flash` (currently V4.1 Flash), `max` reasoning and text/image input. Offline checks pass; live API and image validation remain pending. Runner contract and permissions are unchanged.
-
-It is not an official OpenAI or DeepSeek integration, and OpenAI does not endorse this project. The profile and model catalog ship as templates, so behavior may change with future Codex CLI or DeepSeek API changes. See [docs/verification.md](docs/verification.md) for the offline checks.
+The 2026-12-19 verification targets Windows, PowerShell 7, Codex CLI `0.147.0`, the `deepseek-flash` alias (DeepSeek V4.1 Flash) and Runner contract 4. See the [verification record](docs/verification.md) for the scope of the text-only checks.
 
 DeepSeek now documents native [Responses API support](https://api-docs.deepseek.com/guides/responses_api/). Provider support does not replace this integration's live smoke tests after model or CLI changes.
 
@@ -100,7 +84,7 @@ pwsh "$env:LOCALAPPDATA\CodexDeepSeekWorker\Set-DeepSeekKey.ps1"
 
 The installer does not call the network and never accepts a key on the command line. `Set-DeepSeekKey.ps1` prompts with a masked `Read-Host -AsSecureString` and writes a restricted-ACL key file.
 
-For a reproducible install, download the versioned ZIP and `SHA256SUMS.txt` from the [v0.3.1-rc1 release](../../releases/tag/v0.3.1-rc1), verify the checksum, extract it, and run the same installer commands from the extracted directory. Avoid installing from a floating branch when reproducibility matters.
+For a reproducible install, download the versioned ZIP and `SHA256SUMS.txt` from the [v0.4.0 release](../../releases/tag/v0.4.0), verify the checksum, extract it, and run the same installer commands from the extracted directory. Avoid installing from a floating branch when reproducibility matters.
 
 Check health and plan a run:
 

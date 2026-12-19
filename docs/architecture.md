@@ -27,6 +27,7 @@ Artifacts are external to the worktree, under `%LOCALAPPDATA%\CodexDeepSeekWorke
 | `status.json` | Authoritative Runner terminal envelope: state, process/Git facts, evidence completeness, warnings, and artifact paths |
 | `summary.txt` | Non-authoritative Worker summary in plain text or Markdown |
 | `events.jsonl` | Diagnostic Codex CLI JSONL event stream; not part of the default review set |
+| `acceptance.json` | Optional final decision recorded by the main agent outside the worktree |
 | `commands.json` | Bounded command evidence extracted from events |
 | `changed-files.txt` | Files attributed to or observed during this run |
 | `diff-stat.txt` | Compact diff summary for the observed files |
@@ -40,4 +41,4 @@ The coordination root is the Git root when present, otherwise the resolved workd
 
 ## Process Isolation
 
-The runner resolves and probes a non-Store PowerShell 7 runtime, prepends its directory to the child `PATH`, and starts a hidden PowerShell 7 process that invokes the launcher with `codex exec`. The launcher removes the inherited permission profile, thread ID, and originator override; keeps the shared `CODEX_HOME` for one Windows sandbox state; disables apps/plugins/hooks/memories/multi-agent features at CLI priority; disables the tested Desktop MCP names; scans conventional user/project MCP sections and adds a CLI disable for each; and injects the key only as an environment variable. No key value appears on any command line.
+The runner resolves and probes a non-Store PowerShell 7 runtime, prepends its directory to the child `PATH`, and starts a hidden PowerShell 7 process that invokes the launcher with `codex exec`. The launcher removes the inherited permission profile, thread ID, and originator override; keeps the shared `CODEX_HOME` for one Windows sandbox state; disables apps/plugins/hooks/memories/multi-agent features at CLI priority; scans conventional user/project MCP sections and adds a CLI disable for each; and injects the key only as an environment variable. No key value appears on any command line.

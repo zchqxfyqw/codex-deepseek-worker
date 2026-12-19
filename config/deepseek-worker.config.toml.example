@@ -5,7 +5,7 @@
 
 model = "deepseek-flash"
 model_provider = "deepseek-worker-secure"
-model_reasoning_effort = "max"
+model_reasoning_effort = "high"
 model_context_window = 1000000
 model_auto_compact_token_limit = 900000
 model_auto_compact_token_limit_scope = "body_after_prefix"
@@ -57,3 +57,5 @@ plugin_sharing = false
 recommended_plugins = false
 memories = false
 multi_agent = false
+multi_agent_v2 = false
+hooks = false

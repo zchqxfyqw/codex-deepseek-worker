@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.0] - 2026-12-19
+
+### Fixed
+
+- Keep all configuration overrides before `exec` on Codex CLI 0.147.0. Disable both multi-agent flags and configured MCP servers without fabricating absent transports.
+- Restore portable PowerShell 7 overrides in the offline suite. Distinguish clipped command text from dropped history, including a single long command.
+
+### Changed
+
+- Default reasoning changes from `max` to `high`. Select `low`, `high` or `max` explicitly. Runner contract 4 and the 2700-second default remain in place.
+- Keep acceptance separate from completion. Main-side write approval requires observed changes and a declared successful check.
+
+### Added
+
+- Read-only lightweight and independent review prompts, task labels, pinned acceptance evidence, and per-command length and SHA-256.
+- Per-turn usage aggregation, cache counts, tool and output sizes, observed first item latency, external review records and grouped cost reporting.
+
 ## [0.3.2-local] - 2026-09-18
 
 - Use the official `deepseek-flash` API name (currently V4.1 Flash), with `max` reasoning pinned in the launcher and profile.

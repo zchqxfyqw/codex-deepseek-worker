@@ -82,6 +82,8 @@ $obsoleteDestinations = @(
 $fileSpecs = @(
     @{ Source = Join-Path $repoRoot 'scripts\codex-deepseek.ps1'; Destination = Join-Path $installRoot 'codex-deepseek.ps1' },
     @{ Source = Join-Path $repoRoot 'scripts\codex-deepseek-exec.ps1'; Destination = Join-Path $installRoot 'codex-deepseek-exec.ps1' },
+    @{ Source = Join-Path $repoRoot 'scripts\WorkerEvidence.ps1'; Destination = Join-Path $installRoot 'WorkerEvidence.ps1' },
+    @{ Source = Join-Path $repoRoot 'scripts\WorkerReview.ps1'; Destination = Join-Path $installRoot 'WorkerReview.ps1' },
     @{ Source = Join-Path $repoRoot 'scripts\Set-DeepSeekKey.ps1'; Destination = Join-Path $installRoot 'Set-DeepSeekKey.ps1' },
     @{ Source = Join-Path $repoRoot 'scripts\Uninstall-DeepSeekWorker.ps1'; Destination = Join-Path $installRoot 'Uninstall-DeepSeekWorker.ps1' },
     @{ Source = Join-Path $repoRoot 'config\deepseek-v4-flash.models.json.example'; Destination = $modelCatalogPath },
