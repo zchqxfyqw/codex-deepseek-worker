@@ -11,6 +11,9 @@ param(
     [Parameter(ParameterSetName='record')][ValidateRange(0,100000)][int]$ReworkCount,
     [Parameter(ParameterSetName='record')][ValidateRange(0,100000)][int]$MainAgentInterventions,
     [Parameter(Mandatory, ParameterSetName='report')][switch]$Report,
+    [Parameter(ParameterSetName='report')][ValidateRange(0,1000000000)][decimal]$CachedPerMillion,
+    [Parameter(ParameterSetName='report')][ValidateRange(0,1000000000)][decimal]$UncachedPerMillion,
+    [Parameter(ParameterSetName='report')][ValidateRange(0,1000000000)][decimal]$OutputPerMillion,
     [string]$RunRoot
 )
 $ErrorActionPreference = 'Stop'
@@ -64,6 +67,9 @@ if ($PSCmdlet.ParameterSetName -eq 'record') {
     return
 }
 
+$rates = @('CachedPerMillion','UncachedPerMillion','OutputPerMillion' | Where-Object { $PSBoundParameters.ContainsKey($_) })
+if ($rates.Count -in 1,2) { throw 'Supply all three per-million rates or none.' }
+
 # Count all attempts in the numerator, including unreviewed and failed work.
 function Measure-Runs([array]$Rows) {
     $sum = [ordered]@{total=$Rows.Count; passed=0; failed=0; needs_review=0; unreviewed=0; missing_usage=0
@@ -90,6 +96,12 @@ function Measure-Runs([array]$Rows) {
     if ($sum.input_tokens) { $sum.cache_hit_ratio = [math]::Round($sum.cached_input_tokens / $sum.input_tokens, 6) }
     if ($sum.passed -and !$sum.missing_usage) {
         $sum.tokens_per_pass = [math]::Round(($sum.input_tokens + $sum.output_tokens) / $sum.passed, 2)
+    }
+    if ($rates.Count -eq 3 -and !$sum.missing_usage) {
+        $cost = ($sum.cached_input_tokens * $CachedPerMillion + $sum.uncached_input_tokens * $UncachedPerMillion +
+            $sum.output_tokens * $OutputPerMillion) / 1000000
+        $sum.estimated_cost = [math]::Round([decimal]$cost, 9)
+        $sum.estimated_cost_per_pass = if ($sum.passed) { [math]::Round([decimal]$cost / $sum.passed, 9) }
     }
     return $sum
 }

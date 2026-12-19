@@ -1,62 +1,44 @@
 # Verification
 
-## Verified Matrix
+## v0.4.0 on 2026-12-19
 
-| Component | Version / value |
-| --- | --- |
-| Codex CLI | `0.147.0` |
-| Model | `deepseek-v4-flash` |
-| Provider wire API | `responses` |
-| Release candidate | `0.3.1-rc1` / runner contract `4` |
-| Date | 2026-08-14 |
-| Platform | Windows |
+Windows, portable PowerShell 7.6.4, Codex CLI `0.147.0`, `deepseek-flash` (DeepSeek V4.1 Flash), [Responses API](https://api-docs.deepseek.com/guides/responses_api/), Runner contract `4`. The model alias and CLI behavior can change. Tests used text, local files and no network access for worker tools. The CLI still contacts the provider.
 
-This is a community verification. It does not imply OpenAI or DeepSeek endorsement, and future CLI or API changes may require config updates.
+## Offline checks
 
-DeepSeek's public changelog currently describes V4 Flash support through the OpenAI Chat Completions and Anthropic-compatible interfaces. This repository's Responses wire path is an observed Codex integration result, not a claim that every Responses API client is supported. See:
+Run `pwsh -NoProfile -File ./tests/run-tests.ps1`. The 25 local checks passed. The suite uses a fake CLI to test installer and rollback behavior, a portable runtime override, command routing, timeout cleanup, Git boundaries and review gates. A 510-character command and 100-command history exercise independent truncation flags. Two simulated turn events verify usage addition. Review tests cover missing work, failed commands, failed runs, duplicate decisions and caller-supplied prices.
 
-- https://api-docs.deepseek.com/updates
-- https://api-docs.deepseek.com/api/list-models
+## Reproducing the input spike
 
-## Offline Tests
+Keep the source fixed at `4878c2e` in a disposable checkout. Ask for one PowerShell read of `release-manifest.json`, `docs/verification.md` and `CHANGELOG.md`. Compare model, CLI and contract in under 80 words. Keep effort at `max` for the first comparison. The two checked runs read the same 13,777 characters. Only the installed worker changes. Record `turn.completed.usage` once per completed turn.
 
-All repository checks are offline and require no API key:
+| Run | Commands | Input | Cached | Uncached | Output | Reasoning within output | Seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original audit | 1 | 94,914 | 46,464 | 48,450 | 2,619 | 2,331 | 17.375 |
+| Old repeat | 1 | 94,266 | 90,496 | 3,770 | 2,345 | 2,087 | 16.496 |
+| v0.4.0 max | 1 | 14,300 | 8,192 | 6,108 | 1,791 | 1,499 | 11.204 |
+| v0.4.0 lightweight low | 1 | 14,182 | 5,632 | 8,550 | 1,643 | 1,370 | 10.454 |
 
-```powershell
-pwsh ./tests/run-tests.ps1
-```
+Both new runs identified the outdated model and version, matched the CLI and contract, and left the checkout unchanged. The max repeat used 84.8% fewer input tokens. Its uncached input increased compared with the unusually warm old repeat. This is a single-machine observation, with no claim about billing or future cache hits.
 
-The suite covers:
+### Controls
 
-- PowerShell parser errors in `scripts/` and `tests/`
-- JSON parseability for the model catalog and test fixtures
-- Skill frontmatter and `agents/openai.yaml` shape
-- Forbidden personal-path and common-secret patterns
-- Installer `-WhatIf` behavior against temporary environment roots
-- Transactional upgrade backup preservation and installed-file hash verification
-- Strict installed-layout Doctor behavior, managed-file tamper detection, and CLI compatibility reporting
-- Mode/sandbox mismatch rejection
-- Real-sandbox workspace-probe success and failure handling through the fake CLI contract
-- Windows Job Object cleanup of a deliberately surviving descendant process
-- Fake-CLI validation that plain-text, Markdown, malformed, or missing summaries do not override Runner facts; plus nonzero exit, timeout, bounded command/usage evidence, prompt cleanup, and atomic terminal `-ResultFile` publication
-- Skill package file whitelist
-- CI workflow pinned-action and no-secrets checks
-- Required README sections
+| Max effort, minimal response | Old input | v0.4.0 input |
+| --- | ---: | ---: |
+| Return a marker without tools | 7,693 or 44,793 | 4,891 |
+| Print a marker in one command | 89,753 | 9,918 |
+| Print two markers in sequential calls | 134,827 | 15,048 |
 
-## Historical Live 0.2.0-rc1 Smoke Test
+- On this CLI, specifying `-c` before and after `exec` caused the subcommand list to replace top-level overrides. A loopback experiment with dummy credentials observed the loss of a test environment-key override. The old routing allowed extra tool descriptions into requests. The launcher now sends all overrides at one level and disables both multi-agent feature flags.
+- With the local configuration, a synthetic loopback provider saw 12 top-level tool entries shrink to 5. Serialized tool definitions shrank from 43,582 to 6,305 characters. These are JSON characters. They do not identify the provider's exact token allocation.
+- The loopback returned 42 input tokens per response. Two requests in one CLI turn produced 84 in the final usage. The model sees context when choosing a command and again when reading its result. Repeated context explains why a tiny command can be expensive. Actual request counts can vary with batching. Neither command count nor turn count measures provider requests exactly.
+- Cached tokens are included in input. Reasoning is included in output. Compare total, uncached, and reasoning separately. No real keys, prompts, project contents, or full provider payloads are needed for a synthetic replay.
 
-The packaged ZIP generated from commit `e742f6b6e5fbe6a71d8251b514a86ad59c6e8128` was installed into a fresh temporary layout and exercised on 2026-08-11 against an isolated temporary Git repository using Codex CLI `0.147.0` and `deepseek-v4-flash`:
+## Isolated real write and independent review
 
-This evidence predates the v0.3-lite terminal-envelope design. It remains useful for provider, sandbox, key-isolation, and real-write compatibility, but its model-authored result-schema checks no longer define the current contract.
+A PowerShell delivery rule used `-gt 99` for a free-delivery threshold of 99 inclusive. A pre-run check failed at 99. The high-effort Worker changed only `Delivery.ps1` to `-ge 99`. Its seventh command invoked `& ./verify.ps1` separately and exited zero. The main agent inspected the one-line diff and independently passed five cases. Input was 30,536, including 24,960 cached. Output was 2,033 and duration was 15.494 seconds.
 
-- `-Doctor` returned `install_ok=true` and `cli_supported=true` for Codex CLI `0.147.0`.
-- A `read-only` structured run completed with exit code 0, read the exact fixture marker, and produced no Git changes.
-- A `workspace-write` structured run completed with exit code 0 and created only `RESULT.md`; independent byte verification found exactly `public-worker-ok` plus one LF (`17` bytes).
-- Both final results passed contract validation. The audit recorded 3,985 uncached input tokens; the write run recorded 4,429. Usage was returned as evidence, not used as a pass/fail budget.
-- The 28 generated artifacts contained no key value and no `api.openai.com`, `chatgpt.com`, or `anthropic.com` destination strings.
-- The prompt stdin file was removed after completion and no key value was written to the run directory.
-
-During release testing, `codex exec --ignore-user-config` was rejected as a design choice because Codex CLI `0.147.0` reduced the requested `workspace-write` run to read-only and could ignore provider configuration depending on option placement. The verified design instead uses the dedicated profile plus CLI-priority pinning and MCP disables while sharing one Windows sandbox state.
+An independent read-only reviewer received the rule and the two files without the earlier diagnosis. It reported the boundary behavior and identified a missing pickup case at 99. The main agent verified that case separately. Input was 10,443 and output was 680. These runs exercised the installed v0.4.0 runner from `3131b56`. Subsequent reporting and documentation updates do not change the model requests.
 
 ## Release Checklist
 
@@ -65,5 +47,5 @@ During release testing, `codex exec --ignore-user-config` was rejected as a desi
 - Confirm `skill/deepseek-worker` contains only `SKILL.md` and `agents/openai.yaml`.
 - Confirm the installer dry-run creates no files.
 - Review the pinned GitHub Action SHA before publishing the workflow.
-- Perform one real read-only and one isolated temporary-repository write smoke test with DeepSeek V4 Flash; do not use a production repository.
+- Perform one real read-only and one isolated temporary-repository write smoke test with DeepSeek V4.1 Flash; do not use a production repository.
 - Update `CHANGELOG.md` for user-visible changes.

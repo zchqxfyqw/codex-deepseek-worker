@@ -1,6 +1,6 @@
 # Codex DeepSeek Worker
 
-Codex DeepSeek Worker 是一个 Windows PowerShell 封装，让主 Codex 会话可以把边界清晰的子任务委托给独立的 DeepSeek V4 Flash 会话执行，并返回紧凑的 Runner 证据与模型摘要。这是社区集成，不是 OpenAI 或 DeepSeek 的官方产品。
+Codex DeepSeek Worker 是一个 Windows PowerShell 封装，让主 Codex 会话可以把边界清晰的子任务委托给独立的 DeepSeek V4.1 Flash 会话执行，并返回紧凑的 Runner 证据与模型摘要。这是社区集成，不是 OpenAI 或 DeepSeek 的官方产品。
 
 ## 解决的问题
 
@@ -8,17 +8,19 @@ Codex DeepSeek Worker 是一个 Windows PowerShell 封装，让主 Codex 会话�
 
 本工具不会自动调用 DeepSeek，不修改主 Codex 的默认模型，也不会自动扩大权限。若手工指定 `-ResultFile` 或 `-RunRoot`，路径必须位于受协调工作树之外，避免 Runner 制品成为项目变更。
 
-## v0.3.1-rc1 的取舍
+## v0.4.0 怎么选
 
-`v0.3.1-rc1` 固定从安装目录调用当前 Runner，不再从 `PATH` 或旧 `%APPDATA%\npm` 入口解析。升级时只会识别并备份本项目旧 Runner，再替换成薄兼容转发器；其他用户脚本不会被覆盖。
+| 任务 | 建议 |
+| --- | --- |
+| 已有短片段，核对几个字段 | 用本地命令直接核对。明确委托时可选 `-Lightweight`，默认 `low`，尽量一次读完 |
+| 一般实现和验证 | 默认 `high`。复杂推理可显式指定 `-ReasoningEffort max` |
+| 独立盲审 | 用 `-BlindReview`，只给原始需求、证据范围和验收标准，暂不提供主控的判断 |
 
-它继续保留 `$deepseek-worker` 调用方式和 `audit`、`implement`、`quota-first` 三种模式，并沿用 v0.3 的精简终态契约。`runner_state` 由进程退出、超时、清理与 Git 硬边界判定；`completed` 只表示执行完成，不等于业务验收通过。命令证据用于主 Codex 业务验收，中途某条命令失败不会单独改写最终进程状态。`summary.txt` 只是普通文本或 Markdown 摘要，缺失或格式变化不会把成功执行误拒绝。`-ResultFile` 在所有终态写入 Runner 生成的终态信封。
+两种审计模板互斥，均要求 `audit` 和 `read-only`。用 `-TaskType` 标记同类工作，例如 `regression`。写入时在任务中给出独立的测试命令，并用 `-AcceptanceCommand '& ./verify.ps1'` 声明关键片段。按大小写匹配完整命令的最后一次出现。文件读取或输出一段命令文本也可能命中，主控仍须核对实际执行的命令和结果。
 
-Worker 若触碰运行前已有脏文件，Runner 会记录重叠警告并交由主 Codex 针对性复核，不再仅因重叠强制失败。PowerShell 7、Job Object、硬超时、进程树清理、Git HEAD/index 门禁、同工作树协调、Key 隔离和默认禁网仍保留。
+## 信任边界## 信任边界
 
-## 信任边界
-
-Worker 默认 `read-only`、无网络、`--ephemeral`。它与主 Codex 共享 `CODEX_HOME` 以复用同一套 Windows 沙箱状态，但使用独立的 `deepseek-worker` profile；Launcher 清除线程和权限环境钩子，在 CLI 最高优先级固定模型、provider 与权限，关闭插件、Hooks、记忆和多代理，并禁用 Desktop 内置及用户/项目配置中按常规 `[mcp_servers.<name>]` 声明的 MCP。`implement` 才允许写入工作树，网络仍需显式开启。生产写入、部署、数据库迁移、凭据、破坏性操作和重大安全决策仍由主代理直接授权和复核。
+Worker 默认 `read-only`、无网络、`--ephemeral`。它与主 Codex 共享 `CODEX_HOME` 以复用同一套 Windows 沙箱状态，但使用独立的 `deepseek-worker` profile；Launcher 清除线程和权限环境钩子，在 CLI 最高优先级固定模型、provider 与权限，关闭插件、Hooks、记忆和多代理，并禁用用户/项目配置中按常规 `[mcp_servers.<name>]` 声明的 MCP。写入工作树须使用 `workspace-write`，网络仍需显式开启。生产写入、部署、数据库迁移、凭据、破坏性操作和重大安全决策仍由主代理直接授权和复核。
 
 Runner 记录 Git 前后状态，把本次新增变更与运行前已存在的脏文件分开归因。进程与 Git 事实决定 `runner_state`；命令证据用于主 Codex 判断任务是否达到验收标准。`summary.txt` 是不具权威性的模型摘要。
 
@@ -26,11 +28,21 @@ Runner 记录 Git 前后状态，把本次新增变更与运行前已存在的�
 
 ## 兼容性说明
 
-本仓库是社区集成，验证环境为 2026-08-11 的 Codex CLI 0.147.0 与 DeepSeek V4 Flash（Responses 兼容端点）。不声称官方背书，主 Codex 默认模型不会被修改。具体行为可能随版本变化。
+2026-12-19 验证了 Windows、PowerShell 7、Codex CLI `0.147.0`、`deepseek-flash` 和 Runner 契约 4 的组合。使用 [DeepSeek Responses API](https://api-docs.deepseek.com/guides/responses_api/)。见[真实任务和用量对照](docs/verification.md)。
 
-DeepSeek 当前公开更新日志明确写到的是 OpenAI Chat Completions 与 Anthropic 兼容接口。因此，本项目的 `wire_api = "responses"` 应理解为经过本项目实测的 Codex 兼容路径，不应扩大解释为 DeepSeek 对通用 Responses API 的长期承诺。Codex CLI 或 DeepSeek API 更新后，需要重新做真实冒烟测试。
+## 主控验收和用量
 
-## 快速开始
+先检查 `status.json`、`summary.txt`、`changed-files.txt`、`diff-stat.txt` 和 `commands.json`，再独立核对测试、实际改动和业务要求。主控在 PowerShell 7 中用实际运行编号记录结论，每次运行限一份。写入任务要通过验收，须有实际改动和已声明的成功命令。可选 `passed`、`failed` 或 `needs-review`，不写入敏感信息。
+
+```powershell
+$review = Join-Path $env:LOCALAPPDATA 'CodexDeepSeekWorker\WorkerReview.ps1'
+& $review -RunId $run.run_id -Decision passed -Evidence '已检查单文件改动，独立复测 5 项通过' -ReworkCount 0 -MainAgentInterventions 0
+& $review -Report
+```
+
+`$run` 为 Runner 返回的 JSON 经 `ConvertFrom-Json` 解析后的对象，见[完整调用示例](README.md#effort-and-verification)。使用自定义 `-RunRoot` 时，两个脚本传入同一目录。报告按任务类型和推理强度分组，以所有尝试的输入加输出除以通过数。缺少用量时，该组不估算单次通过成本。可同时指定 `-CachedPerMillion`、`-UncachedPerMillion`、`-OutputPerMillion`，用同一币种的每百万 Token 单价估算费用，不含主控、折扣或历史价格变化。
+
+## 快速开始## 快速开始
 
 前置条件：Windows、Git、非 Store 安装的 PowerShell 7（推荐 MSI；便携版可用 `CODEX_DEEPSEEK_PWSH_PATH` 指定）、`PATH` 中可用的 Codex CLI（已验证 0.147.0；其他版本会提示警告，应先运行 `-WorkspaceProbe`，也可用 `CODEX_DEEPSEEK_CODEX_PATH` 指定）、DeepSeek API Key。Worker 不再回退到 Windows PowerShell 5.1。
 
@@ -48,7 +60,7 @@ pwsh "$env:LOCALAPPDATA\CodexDeepSeekWorker\codex-deepseek-exec.ps1" -Workdir . 
 
 安装后的 Worker profile 使用 Codex 首选的 `elevated` Windows 沙箱，以可靠写入工作区；首次使用可能需要完成一次原生沙箱初始化，但这不等于用管理员身份运行 Codex。探针只会在工作树根创建、读回并删除一个随机命名的临时文件；失败即停止，不会自动修改 ACL。
 
-需要可复现安装时，请从 [v0.3.1-rc1 Release](../../releases/tag/v0.3.1-rc1) 下载版本固定的 ZIP 与 `SHA256SUMS.txt`；不要把开发分支当作固定安装包。
+需要可复现安装时，请从 [v0.4.0 Release](../../releases/tag/v0.4.0) 下载版本固定的 ZIP 与 `SHA256SUMS.txt`；不要把开发分支当作固定安装包。
 
 如需使用企业托管或自定义位置的受限密钥文件，可设置 `CODEX_DEEPSEEK_KEY_FILE`；该变量只包含文件路径，不包含密钥值。
 
@@ -66,7 +78,7 @@ pwsh "$env:LOCALAPPDATA\CodexDeepSeekWorker\codex-deepseek-exec.ps1" -Workdir . 
 
 ## 限制
 
-脚本面向 Windows；公开模板只在特定 Codex CLI 与模型版本上验证过；`summary.txt` 仍是模型陈述，使用时应以 Runner 事实和风险相关证据为准；失败或超时若留下变更，会标记 `unverified_partial_changes`，但 `-ResultFile` 仍写入终态信封；MCP 禁用覆盖常规 section 声明和当前 Desktop 内置名称，但不是针对恶意或未来未知配置源的密码学隔离；安装器不会把安装目录加入 `PATH`。
+脚本面向 Windows；公开模板只在特定 Codex CLI 与模型版本上验证过；`summary.txt` 仍是模型陈述，使用时应以 Runner 事实和风险相关证据为准；失败或超时若留下变更，会标记 `unverified_partial_changes`，但 `-ResultFile` 仍写入终态信封；MCP 禁用覆盖常规 section 声明，但不是针对恶意或未来未知配置源的密码学隔离；安装器不会把安装目录加入 `PATH`。
 
 ## 升级与卸载
 

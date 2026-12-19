@@ -16,6 +16,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Estimate Worker spend and cost per pass with optional caller-provided prices. Test missing evidence, duplicate decisions and incomplete writes.
 - Read-only lightweight and independent review prompts, task labels, pinned acceptance evidence, and per-command length and SHA-256.
 - Per-turn usage aggregation, cache counts, tool and output sizes, observed first item latency, external review records and grouped cost reporting.
 

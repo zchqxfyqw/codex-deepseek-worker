@@ -889,6 +889,35 @@ Invoke-Check -Name 'Runner workspace probe uses the real sandbox contract' -Chec
     }
 }
 
+Invoke-Check -Name 'Main review requires observed work and prices only measured usage' -Check {
+    $review = Join-Path $repoRoot 'scripts/WorkerReview.ps1'
+    $root = Join-Path ([IO.Path]::GetTempPath()) ('dsw-review-' + [guid]::NewGuid().ToString('N'))
+    $id = '20261219T000000000Z-12345678'
+    $dir = Join-Path $root $id
+    New-Item -Path $dir -ItemType Directory -Force | Out-Null
+    try {
+        $status = @{run_id=$id; runner_state='completed'; sandbox='workspace-write'; evidence_complete=$true
+            changed_files=@(); acceptance_required=1; task_type='fix'; reasoning_effort='high'
+            usage=@{input_tokens=1000; cached_input_tokens=600; output_tokens=100; reasoning_output_tokens=80}}
+        $argsPass = @{RunId=$id; RunRoot=$root; Decision='passed'; Evidence='verified'; ReworkCount=1}
+        $check = @{status='completed';exit_code=1}
+        foreach ($case in 'no changes','failed command','failed run','pass','duplicate') {
+            if ($case -eq 'failed command') { $status.changed_files=@('fixture.txt') }
+            if ($case -eq 'failed run') { $status.runner_state='failed'; $check.exit_code=0 }
+            if ($case -eq 'pass') { $status.runner_state='completed' }
+            $status | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'status.json')
+            @{acceptance=@($check)} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $dir 'commands.json')
+            $rejected = $false
+            try { & $review @argsPass | Out-Null } catch { $rejected=$true }
+            if ($rejected -ne ($case -ne 'pass')) { throw "Unexpected acceptance result for $case" }
+        }
+        $report = & $review -RunRoot $root -Report -CachedPerMillion 1 -UncachedPerMillion 3 -OutputPerMillion 5 | ConvertFrom-Json
+        if ($report.estimated_cost_per_pass -ne 0.0023 -or $report.tokens_per_pass -ne 1100 -or
+            $report.groups[0].rework_count -ne 1 -or $report.cache_hit_ratio -ne 0.6) { throw 'Double counting or bad grouping.' }
+    }
+    finally { Remove-Item -LiteralPath $root -Recurse -Force }
+}
+
 Invoke-Check -Name 'Runner treats model output as a non-authoritative summary' -Check {
     $tempBase = Join-Path ([System.IO.Path]::GetTempPath()) ('dsw-runner-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tempBase | Out-Null

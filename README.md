@@ -139,6 +139,31 @@ and return the compact evidence bundle so the main session can review instead of
 
 Mode defaults from sandbox: `read-only` implies `audit`; `workspace-write` implies `implement` unless `-Mode` is given.
 
+### Effort and verification
+
+- Use `-Lightweight` for a short read-only audit with a bounded excerpt or a single targeted read. It defaults to `low`. Standard runs default to `high`. Set `-ReasoningEffort low|high|max` explicitly when appropriate.
+- Use `-BlindReview` for a separate audit of the original requirement without prior conclusions. Both templates require `-Mode audit -Sandbox read-only`. Pick one per run.
+- Use `-TaskType` for a stable label such as `regression`. For writes, specify the standalone check in the prompt and pass a unique, case-sensitive literal using `-AcceptanceCommand`. The last matching full command wins. A match can include a quoted string or file read, so verify what actually ran. Prefer `'& ./verify.ps1'` over just a filename.
+
+From a PowerShell 7 session in a disposable Git fixture with that check, capture the run and inspect the evidence.
+
+```powershell
+$worker = Join-Path $env:LOCALAPPDATA 'CodexDeepSeekWorker'
+$run = & "$worker\codex-deepseek-exec.ps1" -Workdir . -Mode implement -Sandbox workspace-write `
+    -TaskType regression -Prompt 'Fix the inclusive threshold in Delivery.ps1 only. Then run & ./verify.ps1 alone.' `
+    -AcceptanceCommand '& ./verify.ps1' | ConvertFrom-Json
+$run | Select-Object run_id, runner_state, usage, artifact_path
+```
+
+Read the five compact files and check the change independently. Only after verification, the main agent can record a single final decision per run.
+
+```powershell
+& "$worker\WorkerReview.ps1" -RunId $run.run_id -Decision passed -Evidence 'Scoped diff checked and five tests rerun' -ReworkCount 0 -MainAgentInterventions 0
+& "$worker\WorkerReview.ps1" -Report
+```
+
+Choose `passed`, `failed` or `needs-review`. The review is separate from `status.json`. A write pass requires a change and a declared, successful command. No result is inferred from the summary. For custom run locations pass the same `-RunRoot`. Use only non-sensitive review notes.
+
 ## Concurrency Boundary
 
 Independent worktrees can run in parallel. The runner uses a per-Git-root named mutex plus a process registration keyed by PID and process start time. A `workspace-write` run excludes every other Worker run in the same worktree; a `read-only` run conflicts with an active `workspace-write` run. There is no same-worktree bypass. Use separate Git worktrees when parallel writes are intentional.
@@ -150,6 +175,8 @@ The registration registry lives under the system temp directory. `-Doctor` repor
 In `quota-first`, the Worker owns discovery, implementation, relevant tests, correction, and self-review for the bounded task. The main session reads the compact bundle first and does not repeat evidence-backed exploration. Low-risk work normally needs only the compact result; medium-risk work adds targeted diff/test review; production, security, credentials, migrations, deployments, and destructive work remain under direct main-agent authorization and verification.
 
 This saves premium-model context only when the main session does not redo the same work. It may intentionally spend more DeepSeek tokens to finish and self-correct within one run. Usage evidence separates cached input, uncached input, output, reasoning output, duration, and command counts so cost and speed can be evaluated independently rather than by raw token totals alone.
+
+`WorkerReview.ps1 -Report` groups terminal runs by task type and effort. It divides total measured tokens across attempts by the number of passes. Missing usage suppresses per-pass figures for the affected group. To estimate costs, supply all three unit prices in the same currency using `-CachedPerMillion`, `-UncachedPerMillion` and `-OutputPerMillion`. This excludes main-model cost and provider discounts. Historical rates can vary. See [measurement notes](docs/verification.md).
 
 ## Hard Limits and Failure Behavior
 
@@ -169,7 +196,7 @@ This saves premium-model context only when the main session does not redo the sa
 - The worker has no automatic quota budgeting; users control how much work is delegated.
 - `summary.txt` is a model-authored aid, not the result authority; the main session should rely on Runner facts and review risk-relevant evidence.
 - A failed or timed-out run with workspace changes is marked `unverified_partial_changes`. `-ResultFile` still receives the Runner's terminal envelope, but the run is not automatically retried, committed, or moved to another worktree. The Worker leaves Git staging and commits to the main Codex.
-- The launcher disables conventional section-based MCP declarations, including the Desktop-bundled names tested here. A deliberately unusual or future configuration source is not a cryptographic isolation boundary; review `-DryRun`, `-Doctor`, and release smoke-test logs after changing Codex configuration or version.
+- The launcher disables conventional section-based MCP declarations, including Desktop servers declared in those sections. A deliberately unusual or future configuration source is not a cryptographic isolation boundary; review `-DryRun`, `-Doctor`, and release smoke-test logs after changing Codex configuration or version.
 - The installer does not add the install directory to `PATH`; call scripts by full path.
 
 ## Upgrade and Uninstall
